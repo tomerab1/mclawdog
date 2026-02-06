@@ -175,3 +175,10 @@ cd ui && npm run dev
 ```
 
 The Vite dev server proxies `/api` requests to `localhost:8000`.
+
+<img
+    width="120"
+    height="120"
+    alt="image"
+    src="https://github.com/user-attachments/assets/37b712f9-2437-4203-a164-2efc2848b7d9"
+  />
