@@ -8,10 +8,11 @@ type MatcherConfig struct {
 }
 
 type Session struct {
-	ID        string        `json:"id"`
-	Command   string        `json:"command"`
-	StartedAt time.Time     `json:"startedAt"`
-	EndedAt   *time.Time    `json:"endedAt,omitempty"`
-	PID       int           `json:"pid"`
-	Matcher   MatcherConfig `json:"matcher"`
+	ID          string        `json:"id"`
+	Command     string        `json:"command"`
+	StartedAt   time.Time     `json:"startedAt"`
+	EndedAt     *time.Time    `json:"endedAt,omitempty"`
+	PID         int           `json:"pid"`
+	Matcher     MatcherConfig `json:"matcher"`
+	Interactive bool          `json:"interactive,omitempty"`
 }

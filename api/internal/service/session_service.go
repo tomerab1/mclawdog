@@ -2,9 +2,11 @@ package service
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"regexp"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,14 +21,18 @@ type SessionService struct {
 	sessionStore storage.SessionStore
 	logStore     storage.LogStore
 	runner       runner.Runner
+	ptyRunner    runner.Runner
 	logger       *slog.Logger
 	broker       *LogBroker
+	stdinMu      sync.RWMutex
+	stdinMap     map[string]io.WriteCloser
 }
 
 func NewSessionService(
 	sessionStore storage.SessionStore,
 	logStore storage.LogStore,
 	runner runner.Runner,
+	ptyRunner runner.Runner,
 	logger *slog.Logger,
 	broker *LogBroker,
 ) *SessionService {
@@ -34,8 +40,10 @@ func NewSessionService(
 		sessionStore: sessionStore,
 		logStore:     logStore,
 		runner:       runner,
+		ptyRunner:    ptyRunner,
 		logger:       logger,
 		broker:       broker,
+		stdinMap:     make(map[string]io.WriteCloser),
 	}
 }
 
@@ -53,24 +61,34 @@ func buildMatcher(sessionID string, cfg models.MatcherConfig) matcher.Matcher {
 	}
 }
 
-func (s *SessionService) Create(command string, dir string, matcherCfg models.MatcherConfig) (*models.Session, error) {
+func (s *SessionService) Create(command string, dir string, matcherCfg models.MatcherConfig, interactive bool) (*models.Session, error) {
 	if matcherCfg.Type == "" {
 		matcherCfg.Type = "simple"
 	}
 
 	session := models.Session{
-		ID:        uuid.NewString(),
-		Command:   command,
-		StartedAt: time.Now(),
-		Matcher:   matcherCfg,
+		ID:          uuid.NewString(),
+		Command:     command,
+		StartedAt:   time.Now(),
+		Matcher:     matcherCfg,
+		Interactive: interactive,
 	}
 
-	pid, lines, result, err := s.runner.Run(command, dir)
+	r := s.runner
+	if interactive {
+		r = s.ptyRunner
+	}
+
+	pid, stdin, lines, result, err := r.Run(command, dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start command: %w", err)
 	}
 
 	session.PID = pid
+
+	s.stdinMu.Lock()
+	s.stdinMap[session.ID] = stdin
+	s.stdinMu.Unlock()
 
 	if err := s.sessionStore.SaveSession(session); err != nil {
 		return nil, fmt.Errorf("failed to save session: %w", err)
@@ -122,6 +140,8 @@ func (s *SessionService) Kill(id string) (*models.Session, error) {
 		return session, nil
 	}
 
+	s.closeStdin(id)
+
 	proc, err := os.FindProcess(session.PID)
 	if err == nil {
 		if err := proc.Signal(syscall.SIGTERM); err != nil {
@@ -147,6 +167,28 @@ func (s *SessionService) Broker() *LogBroker {
 	return s.broker
 }
 
+func (s *SessionService) WriteStdin(sessionID string, data []byte) error {
+	s.stdinMu.RLock()
+	w, ok := s.stdinMap[sessionID]
+	s.stdinMu.RUnlock()
+
+	if !ok {
+		return fmt.Errorf("no stdin available for session %s", sessionID)
+	}
+
+	_, err := w.Write(data)
+	return err
+}
+
+func (s *SessionService) closeStdin(sessionID string) {
+	s.stdinMu.Lock()
+	if w, ok := s.stdinMap[sessionID]; ok {
+		w.Close()
+		delete(s.stdinMap, sessionID)
+	}
+	s.stdinMu.Unlock()
+}
+
 func (s *SessionService) ingest(sessionID string, matcherCfg models.MatcherConfig, lines <-chan runner.Line, result <-chan runner.Result) {
 	m := buildMatcher(sessionID, matcherCfg)
 
@@ -168,6 +210,8 @@ func (s *SessionService) ingest(sessionID string, matcherCfg models.MatcherConfi
 	}
 
 	res := <-result
+	s.closeStdin(sessionID)
+
 	if res.Err != nil {
 		s.logger.Warn("command exited with error", "sessionID", sessionID, "exitCode", res.ExitCode, "err", res.Err)
 	}

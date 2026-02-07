@@ -76,6 +76,7 @@ func NewRouter(a *app.App) chi.Router {
 			sessionRouter.Post("/{sessionId}/kill", killSession(a))
 			sessionRouter.Delete("/{sessionId}", delSession(a))
 			sessionRouter.Get("/{sessionId}/logs", getSessionLogs(a))
+			sessionRouter.With(middlewares.PayloadValidator[contracts.SendInputReq](a)).Post("/{sessionId}/input", sendSessionInput(a))
 		})
 
 		// SSE stream outside timeout middleware

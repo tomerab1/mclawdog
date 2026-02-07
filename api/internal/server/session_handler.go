@@ -49,8 +49,9 @@ func addSession(a *app.App) http.HandlerFunc {
 			return
 		}
 
-		session, err := a.SessionService.Create(dto.Command, dto.Dir, dto.Matcher)
+		session, err := a.SessionService.Create(dto.Command, dto.Dir, dto.Matcher, dto.Interactive)
 		if err != nil {
+			a.Logger.Error("failed to create session", "err", err, "command", dto.Command, "interactive", dto.Interactive)
 			a.WriteError(w, http.StatusInternalServerError, app.ErrInternal, "failed to create session")
 			return
 		}
@@ -88,6 +89,25 @@ func delSession(a *app.App) http.HandlerFunc {
 				return
 			}
 			a.WriteError(w, http.StatusInternalServerError, app.ErrInternal, "failed to delete session")
+			return
+		}
+
+		a.WriteSuccess(w, http.StatusOK, nil)
+	}
+}
+
+func sendSessionInput(a *app.App) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := chi.URLParam(r, "sessionId")
+
+		dto, ok := middlewares.GetPayload[contracts.SendInputReq](r)
+		if !ok {
+			a.WriteError(w, http.StatusInternalServerError, app.ErrInternal, "failed to retrieve validated payload")
+			return
+		}
+
+		if err := a.SessionService.WriteStdin(id, dto.Data); err != nil {
+			a.WriteError(w, http.StatusUnprocessableEntity, app.ErrBadRequest, "stdin unavailable: "+err.Error())
 			return
 		}
 

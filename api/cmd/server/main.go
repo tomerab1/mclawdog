@@ -41,12 +41,14 @@ func main() {
 	}
 
 	execRunner := runner.NewExecRunner()
+	ptyRunner := runner.NewPTYRunner()
 	broker := service.NewLogBroker()
 
 	sessionService := service.NewSessionService(
 		badgerStorage,
 		badgerStorage,
 		execRunner,
+		ptyRunner,
 		logger,
 		broker,
 	)

@@ -3,8 +3,8 @@ package runner
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os/exec"
-	"strings"
 	"sync"
 
 	"com.tomerab1.mclawdog/internal/models"
@@ -16,29 +16,29 @@ func NewExecRunner() *ExecRunner {
 	return &ExecRunner{}
 }
 
-func (r *ExecRunner) Run(command string, dir string) (int, <-chan Line, <-chan Result, error) {
-	args := strings.Fields(command)
-	if len(args) == 0 {
-		return 0, nil, nil, fmt.Errorf("empty command")
-	}
-
-	cmd := exec.Command(args[0], args[1:]...)
-	if dir != "" {
-		cmd.Dir = dir
+func (r *ExecRunner) Run(command string, dir string) (int, io.WriteCloser, <-chan Line, <-chan Result, error) {
+	cmd, err := shellCmd(command, dir)
+	if err != nil {
+		return 0, nil, nil, nil, err
 	}
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("stdout pipe: %w", err)
+		return 0, nil, nil, nil, fmt.Errorf("stdout pipe: %w", err)
 	}
 
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("stderr pipe: %w", err)
+		return 0, nil, nil, nil, fmt.Errorf("stderr pipe: %w", err)
+	}
+
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return 0, nil, nil, nil, fmt.Errorf("stdin pipe: %w", err)
 	}
 
 	if err := cmd.Start(); err != nil {
-		return 0, nil, nil, fmt.Errorf("start command: %w", err)
+		return 0, nil, nil, nil, fmt.Errorf("start command: %w", err)
 	}
 
 	lines := make(chan Line)
@@ -83,5 +83,5 @@ func (r *ExecRunner) Run(command string, dir string) (int, <-chan Line, <-chan R
 		close(resultCh)
 	}()
 
-	return cmd.Process.Pid, lines, resultCh, nil
+	return cmd.Process.Pid, stdinPipe, lines, resultCh, nil
 }

@@ -1,6 +1,10 @@
 package runner
 
-import "com.tomerab1.mclawdog/internal/models"
+import (
+	"io"
+
+	"com.tomerab1.mclawdog/internal/models"
+)
 
 type Line struct {
 	Text  string
@@ -14,5 +18,5 @@ type Result struct {
 }
 
 type Runner interface {
-	Run(command string, dir string) (pid int, lines <-chan Line, result <-chan Result, err error)
+	Run(command string, dir string) (pid int, stdin io.WriteCloser, lines <-chan Line, result <-chan Result, err error)
 }

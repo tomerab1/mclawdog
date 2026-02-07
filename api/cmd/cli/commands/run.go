@@ -11,6 +11,7 @@ import (
 	"com.tomerab1.mclawdog/internal/daemon"
 	"com.tomerab1.mclawdog/internal/models"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 const (
@@ -23,6 +24,7 @@ const (
 func runCmd() *cobra.Command {
 	var matcherType string
 	var matcherPattern string
+	var interactive bool
 
 	cmd := &cobra.Command{
 		Use:   "run [command...]",
@@ -45,12 +47,13 @@ func runCmd() *cobra.Command {
 			dir, _ := os.Getwd()
 
 			session, err := client.CreateSession(daemon.CreateSessionOpts{
-				Command: command,
-				Dir:     dir,
+				Command:     command,
+				Dir:         dir,
 				Matcher: models.MatcherConfig{
 					Type:    matcherType,
 					Pattern: matcherPattern,
 				},
+				Interactive: interactive,
 			})
 			if err != nil {
 				return fmt.Errorf("failed to create session: %w", err)
@@ -58,11 +61,38 @@ func runCmd() *cobra.Command {
 
 			fmt.Fprintf(os.Stderr, "Session %s started (PID: %d)\n", session.ID, session.PID)
 
+			rawMode := interactive && term.IsTerminal(int(os.Stdin.Fd()))
+			if rawMode {
+				oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
+				if err != nil {
+					return fmt.Errorf("failed to set raw mode: %w", err)
+				}
+				defer term.Restore(int(os.Stdin.Fd()), oldState)
+
+				go func() {
+					buf := make([]byte, 1)
+					for {
+						n, err := os.Stdin.Read(buf)
+						if err != nil || n == 0 {
+							return
+						}
+						if err := client.SendInput(session.ID, buf[:n]); err != nil {
+							return
+						}
+					}
+				}()
+			}
+
 			body, err := client.StreamLogs(session.ID)
 			if err != nil {
 				return fmt.Errorf("failed to connect to log stream: %w", err)
 			}
 			defer body.Close()
+
+			lineEnd := "\n"
+			if rawMode {
+				lineEnd = "\r\n"
+			}
 
 			scanner := bufio.NewScanner(body)
 			for scanner.Scan() {
@@ -83,7 +113,7 @@ func runCmd() *cobra.Command {
 					color = colorRed
 				}
 
-				fmt.Printf("%s[%s]%s %s%s%s\n", colorDim, timestamp, colorReset, color, entry.Message, colorReset)
+				fmt.Printf("%s[%s]%s %s%s%s%s", colorDim, timestamp, colorReset, color, entry.Message, colorReset, lineEnd)
 			}
 
 			return scanner.Err()
@@ -92,6 +122,7 @@ func runCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&matcherType, "matcher", "simple", "Matcher type: simple or boundary")
 	cmd.Flags().StringVar(&matcherPattern, "pattern", "", "Regex pattern for boundary matcher")
+	cmd.Flags().BoolVarP(&interactive, "interactive", "i", false, "Enable interactive mode (pipe stdin to the process)")
 
 	return cmd
 }

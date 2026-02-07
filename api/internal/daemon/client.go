@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -48,9 +49,10 @@ func (c *Client) HealthCheck() error {
 }
 
 type CreateSessionOpts struct {
-	Command string              `json:"command"`
-	Dir     string              `json:"dir"`
-	Matcher models.MatcherConfig `json:"matcher"`
+	Command     string               `json:"command"`
+	Dir         string               `json:"dir"`
+	Matcher     models.MatcherConfig `json:"matcher"`
+	Interactive bool                 `json:"interactive,omitempty"`
 }
 
 func (c *Client) CreateSession(opts CreateSessionOpts) (*models.Session, error) {
@@ -129,6 +131,28 @@ func (c *Client) GetSession(id string) (*models.Session, error) {
 	}
 
 	return &session, nil
+}
+
+func (c *Client) SendInput(sessionID string, data []byte) error {
+	body, _ := json.Marshal(struct {
+		Data []byte `json:"data"`
+	}{Data: data})
+
+	resp, err := c.httpClient.Post(
+		c.baseURL+"/api/v1/sessions/"+sessionID+"/input",
+		"application/json",
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return fmt.Errorf("failed to send input: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("send input failed with status %d", resp.StatusCode)
+	}
+
+	return nil
 }
 
 func (c *Client) StreamLogs(sessionID string) (io.ReadCloser, error) {
